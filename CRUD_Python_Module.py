@@ -2,7 +2,7 @@
 
 import os
 from urllib.parse import quote_plus
-from pymongo import MongoClient
+from pymongo import ASCENDING, MongoClient
 from dotenv import load_dotenv
 
 # Load environment variables from local .env file if present
@@ -52,6 +52,29 @@ class AnimalShelter(object):
         self.database = self.client[db_name]
         self.collection = self.database[db_col]
 
+    def create_indexes(self):
+        """ Provision idempotent single-field and compound indexes for rescue filter predicates """
+        try:
+            # Compound ESR (Equality -> In -> Range) index supporting RESCUE_FILTERS queries
+            self.collection.create_index(
+                [
+                    ("animal_type", ASCENDING),
+                    ("sex_upon_outcome", ASCENDING),
+                    ("breed", ASCENDING),
+                    ("age_upon_outcome_in_weeks", ASCENDING),
+                ],
+                name="idx_rescue_filter_compound",
+            )
+            # Single-field index for direct animal record lookups
+            self.collection.create_index(
+                [("animal_id", ASCENDING)],
+                name="idx_animal_id",
+            )
+            return True
+        except Exception as e:
+            print(f"An error occurred while creating indexes: {e}")
+            return False
+
     def _sanitize_query(self, search_criteria):
         """ Validate query keys and operators against whitelists to prevent operator injection """
         if not isinstance(search_criteria, dict):
@@ -76,15 +99,15 @@ class AnimalShelter(object):
 
     # Complete this create method to implement the C in CRUD.
     def create(self, data):
-        if data is not None:
-            try:
-                self.collection.insert_one(data)  # data should be dictionary
-                return True
-            except Exception as e:
-                print(f"An error occurred during insertion: {e}")
-                return False
-        else:
-            raise Exception("Nothing to save, because data parameter is empty")
+        if data is None or not isinstance(data, dict) or not data:
+            raise ValueError("Data parameter must be a non-empty dictionary.")
+
+        try:
+            self.collection.insert_one(data)
+            return True
+        except Exception as e:
+            print(f"An error occurred during insertion: {e}")
+            return False
 
     # Create method to implement the R in CRUD with server-side projection and bounded reads.
     def read(self, search_criteria=None, projection=None, limit=100):
